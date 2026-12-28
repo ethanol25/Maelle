@@ -80,6 +80,8 @@ public:
     void allocRam(bool dsi);
     uint8_t *mainRam() { return ram; }
     uint32_t mainRamSize() { return ramSize; }
+    uint8_t *gbaChipWram() { return wram; } // The GBA's 32KB on-chip WRAM, in GBA mode
+    uint8_t *dataTcmData() { return dataTcm; }
 
     bool loadBios9();
     bool loadBios7();

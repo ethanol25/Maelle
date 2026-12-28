@@ -17,9 +17,13 @@ SRCS := src src/core src/core/arm src/core/gpu src/core/hle src/core/io src/core
 SLIRP := src/core/net/libslirp
 SLIRPSRCS := $(SLIRP)/src $(SLIRP)/glib
 FAAD := src/core/faad2
+RCHEEVOS := src/core/rcheevos
+RCHEEVOSSRCS := $(foreach dir,api client hash runtime util,$(RCHEEVOS)/src/$(dir))
 MIGOOMBA := src/ui/console/migoomba
 DATA := src/ui/console/images src/ui/console/shaders
-LIBS := -lwut -lSDL2
+# curl, for RetroAchievements, comes with devkitPro's wiiu-curl package, and pkg-config lists what it needs, except Brotli
+PKGCONF := $(DEVKITPRO)/portlibs/wiiu/bin/powerpc-eabi-pkg-config
+LIBS := $(shell $(PKGCONF) --libs libcurl libbrotlidec) -lwut -lSDL2
 INCS := $(PORTLIBS) $(WUT_ROOT)
 
 CXXFLAGS := -g -Ofast -fno-allow-store-data-races -flto -ffunction-sections $(MACHDEP) $(INCLUDE) \
@@ -37,6 +41,11 @@ override CFLAGS += -DLIBSLIRP_STATIC_BUILD -DBUILDING_LIBSLIRP '-DG_LOG_DOMAIN="
 FAADFLAGS := -g -O2 -w -ffunction-sections $(MACHDEP) -DHAVE_INTTYPES_H=1 -DHAVE_MEMCPY=1 -DHAVE_STRING_H=1 \
     -DHAVE_STRINGS_H=1 -DHAVE_SYS_STAT_H=1 -DHAVE_SYS_TYPES_H=1 -DHAVE_LRINTF=1 '-DPACKAGE_VERSION="2.11.4"' \
     -DAPPLY_DRC -DLC_ONLY_DECODER -DDISABLE_SBR
+
+# rcheevos, the RetroAchievements client, is C with its own flags: WIIU picks the OS's mutexes, and only the hashes of
+# DS and GBA ROMs are needed. retro_achievements.cpp defines the same RC_HASH_NO_ macros, which change a structure
+RCHEEVOSFLAGS := -g -O2 -ffunction-sections $(MACHDEP) -D__WIIU__ -D__WUT__ -DWIIU -DRC_DISABLE_LUA \
+    -DRC_HASH_NO_DISC -DRC_HASH_NO_ENCRYPTED -DRC_HASH_NO_ZIP
 
 # MiGoomba, the GB emulator for GBA that Game Boy ROMs run in, is a submodule built with devkitARM and built into the app
 # Its Maelle build drives GPIO pin 3 for GB rumble carts, as GBA rumble carts do
@@ -76,9 +85,10 @@ export LIBPATHS := $(foreach dir,$(INCS),-L$(dir)/lib)
 # their file can see apart in profiles by the source path, which then stays the same wherever the repository is
 space := $(subst ,, )
 TOP := $(if $(filter /%,$(BUILD)),$(CURDIR),$(subst $(space),/,$(patsubst %,..,$(subst /, ,$(BUILD)))))
-export VPATH := $(foreach dir,$(SRCS),$(TOP)/$(dir)) $(foreach dir,$(SLIRPSRCS) $(FAAD),$(CURDIR)/$(dir)) \
+export VPATH := $(foreach dir,$(SRCS),$(TOP)/$(dir)) $(foreach dir,$(SLIRPSRCS) $(FAAD) $(RCHEEVOSSRCS),$(CURDIR)/$(dir)) \
     $(foreach dir,$(DATA),$(CURDIR)/$(dir))
 export FAADINCLUDE := -I$(CURDIR)/$(FAAD)
+export RCHEEVOSINCLUDE := -I$(CURDIR)/$(RCHEEVOS)/include -I$(WUT_ROOT)/include
 export MIGOOMBAGBA := $(CURDIR)/$(MIGOOMBA)/migoomba_maelle.gba
 export MANUALCPP := $(CURDIR)/$(MANUAL)/manual_pages.cpp
 export FORWARDER := $(CURDIR)/src/ui/console/forwarder
@@ -88,13 +98,14 @@ export INCLUDE := $(foreach dir,$(SRCS),-I$(CURDIR)/$(dir)) $(foreach dir,$(INCS
 CPPFILES := $(foreach dir,$(SRCS),$(notdir $(wildcard $(dir)/*.cpp)))
 CFILES := $(foreach dir,$(SLIRPSRCS),$(notdir $(wildcard $(dir)/*.c)))
 export FAADOFILES := $(patsubst %.c,%.o,$(notdir $(wildcard $(FAAD)/*.c)))
+export RCHEEVOSOFILES := $(foreach dir,$(RCHEEVOSSRCS),$(patsubst %.c,%.o,$(notdir $(wildcard $(dir)/*.c))))
 BMPFILES := $(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.bmp)))
 GSHFILES := $(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.gsh)))
 export PGOSRC := $(CURDIR)/pgo
 # Profiles whose source file is gone, which strict builds refuse
 export PGOORPHANS := $(filter-out $(basename $(CPPFILES)),$(basename $(notdir $(wildcard pgo/*.gcda))))
-export OFILES := $(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(FAADOFILES) $(BMPFILES:.bmp=.o) $(addsuffix .o,$(GSHFILES)) \
-    migoomba_maelle.gba.o forwarder.rpx.o icon.tga.gz.o manual_pages.o
+export OFILES := $(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(FAADOFILES) $(RCHEEVOSOFILES) $(BMPFILES:.bmp=.o) $(addsuffix .o,$(GSHFILES)) \
+    migoomba_maelle.gba.o forwarder.rpx.o icon.tga.gz.o manual_pages.o cacert.pem.o
 
 .PHONY: $(BUILD) migoomba manual
 all: $(BUILD)
@@ -170,11 +181,20 @@ $(FAADOFILES): %.o: %.c
 	@echo $(notdir $<)
 	@$(CC) -MMD -MP -MF $(DEPSDIR)/$*.d $(FAADFLAGS) $(FAADINCLUDE) -c $< -o $@
 
+$(RCHEEVOSOFILES): %.o: %.c
+	@echo $(notdir $<)
+	@$(CC) -MMD -MP -MF $(DEPSDIR)/$*.d $(RCHEEVOSFLAGS) $(RCHEEVOSINCLUDE) -c $< -o $@
+
 %.o: %.bmp
 	@echo $(notdir $<)
 	@cd ..; $(PREFIX)ld -r -b binary -o $(BUILD)/$@ src/ui/console/images/$*.bmp
 
 %.gsh.o: %.gsh
+	@echo $(notdir $<)
+	@$(bin2o)
+
+# Mozilla's root certificates from https://curl.se/docs/caextract.html, since apps can't read the system's
+cacert.pem.o: cacert.pem
 	@echo $(notdir $<)
 	@$(bin2o)
 

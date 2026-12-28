@@ -17,6 +17,7 @@ It's a Wii U-only fork of [NooDS](https://github.com/Hydr8gon/NooDS) by Hydr8gon
 - **Game Boy and GBA:** with rumble, cartridge clocks, solar sensors and motion controls
 - **Online play** through replacement services for Nintendo WFC
 - **Save states** with pictures, **cheats** for DS games, and settings for a single game
+- **RetroAchievements** in DS, DSi and GBA games, in casual mode
 - **Save sync** with a real DSi over your home network
 - **Forwarders,** which start a game from the Wii U menu
 
@@ -40,9 +41,9 @@ steps in [Troubleshooting](https://github.com/michyprima/Maelle/wiki/Troubleshoo
 include the game's name, the ROM's hash (SHA-1 or MD5) and which settings you tried.
 
 ### Building
-Install [devkitPro](https://devkitpro.org/wiki/Getting_Started) and its `wiiu-dev` and `gba-dev` packages, the latter
-for MiGoomba. Clone with `--recursive`, or run `git submodule update --init` after cloning, then run `make -j$(nproc)` in
-the project root directory to start building. `./build-wiiu-debug.sh` builds variants for debugging and measuring.
+Install [devkitPro](https://devkitpro.org/wiki/Getting_Started) and its `wiiu-dev`, `wiiu-sdl2`, `wiiu-curl` and `gba-dev`
+packages, the last for MiGoomba. Clone with `--recursive`, or run `git submodule update --init` after cloning, then run
+`make -j$(nproc)` in the project root directory to start building. `./build-wiiu-debug.sh` builds variants for debugging and measuring.
 
 Maelle Sync, the DSi app, also needs devkitPro's `libnds`, `calico`, `default-arm7`, `dswifi`, `libfat-nds` and
 `ndstool` packages; build it with `make -C savesync/dsi`. `savesync/README.md` describes how it works and how to test it.
@@ -56,6 +57,7 @@ Maelle Sync, the DSi app, also needs devkitPro's `libnds`, `calico`, `default-ar
 * [melonDS](https://github.com/melonDS-emu/melonDS) - The base for the DSi DSP's high-level programs and the emulated access point
 * [Teakra](https://github.com/wwylele/teakra) - Runs DSP programs that aren't reimplemented
 * [FAAD2](https://github.com/knik0/faad2) - Decodes AAC audio for the DSP
+* [rcheevos](https://github.com/RetroAchievements/rcheevos) - Runs achievements and talks to RetroAchievements
 
 ### License
 Maelle is licensed under the GPL version 3, like NooDS.

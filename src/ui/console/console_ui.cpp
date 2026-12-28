@@ -48,6 +48,7 @@ static OSThread *emuThread = nullptr;
 #include "../nds_icon.h"
 #include "wuhb.h"
 #include "rom_tags.h"
+#include "retro_achievements.h"
 #include "../../core/settings.h"
 #include "../../core/file_lock.h"
 #include "../../core/heartbeat.h"
@@ -459,6 +460,9 @@ void ConsoleUI::initialize(int width, int height, std::string root, std::string 
         Setting("gameLanguage", &gameLanguage, false, true),
         Setting("nickname", &nickname, true),
         Setting("syncId", &syncId, true),
+        Setting("achievements", &RetroAchievements::enabled, false),
+        Setting("achievementsUser", &RetroAchievements::user, true),
+        Setting("achievementsToken", &RetroAchievements::token, true),
         Setting("micInput", &micInput, false, true),
         Setting("stickPointer", &stickPointer, false, true),
         Setting("defaultFolder", &defaultFolder, true),
@@ -511,6 +515,8 @@ void ConsoleUI::initialize(int width, int height, std::string root, std::string 
     };
     for (int i = 0; i < 13; i++)
         platformSettings.push_back(Setting("keyPiano" + std::to_string(i), &keyBinds[INPUT_PIANO_C + i], false, true));
+
+    RetroAchievements::setVersion(MAELLE_VERSION);
 
     // Add the platform settings
     ScreenLayout::addSettings();
@@ -1118,6 +1124,7 @@ void ConsoleUI::mainLoop(MenuTouch (*specialTouch)(), ScreenLayout *touchLayout)
             drawString(notice, (uiWidth - width) / 2 + SCALE(24), SCALE(645), SCALE(32),
                 (uint32_t(0xFF * alpha) << 24) | 0xFFFFFF);
         }
+        drawAchievements();
         menuHeight = savedHeight;
         menuTop = savedTop;
 
@@ -2246,6 +2253,7 @@ uint32_t ConsoleUI::menu(std::string title, std::vector<MenuItem> &items,
         }
 
         // Finish drawing
+        if (core && !running) RetroAchievements::idle(core);
         endFrame();
     }
 }
@@ -2716,7 +2724,7 @@ void ConsoleUI::settingsMenu() {
             choiceLists.resize(settings.size() - 1);
             choiceLists.push_back(&choices);
         };
-        int nicknameIndex = -1, dnsIndex = -1, syncIndex = -1, manualIndex = -1, aboutIndex = -1;
+        int nicknameIndex = -1, dnsIndex = -1, syncIndex = -1, achievementsIndex = -1, manualIndex = -1, aboutIndex = -1;
 
         switch (tab) {
         case TAB_EMULATION:
@@ -2822,6 +2830,10 @@ void ConsoleUI::settingsMenu() {
             syncIndex = settings.size();
             settings.push_back(MenuItem("Sync Saves with DSi"));
             values.push_back({ nullptr, 0 });
+            achievementsIndex = settings.size();
+            settings.push_back(MenuItem("RetroAchievements", !RetroAchievements::enabled ? "Off" :
+                RetroAchievements::token.empty() ? "Not Logged In" : menuText(utf8To16(RetroAchievements::user))));
+            values.push_back({ nullptr, 0 });
             manualIndex = settings.size();
             settings.push_back(MenuItem("Manual"));
             values.push_back({ nullptr, 0 });
@@ -2926,6 +2938,9 @@ void ConsoleUI::settingsMenu() {
             else if (index == syncIndex) {
                 syncMenu();
             }
+            else if (index == achievementsIndex) {
+                achievementsMenu();
+            }
             else if (index == manualIndex) {
                 manualMenu();
             }
@@ -2990,6 +3005,8 @@ void ConsoleUI::aboutMenu() {
         MenuItem("Wi-Fi Network", "libslirp (BSD license)"),
         MenuItem("DSP", "Teakra (MIT license)"),
         MenuItem("AAC Audio", "FAAD2 (GPL)"),
+        MenuItem("Achievements", "rcheevos (MIT license)"),
+        MenuItem("Secure Connections", "curl and Mbed TLS"),
         MenuItem("Game Boy", "MiGoomba (Goomba Color)"),
         MenuItem("References", true),
         MenuItem("GBATEK", "DS and GBA hardware"),
@@ -3069,6 +3086,132 @@ void ConsoleUI::showNotice(const std::string &text, int milliseconds) {
     noticeEnd = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
 }
 
+void ConsoleUI::startAchievements() {
+    // Start the running game's achievements; GB games run inside MiGoomba, where RetroAchievements can't find their
+    // memory, and with a game in both slots, the DS one is played
+    if (!ndsPath.empty())
+        RetroAchievements::startGame(ndsPath, false);
+    else if (!gbaPath.empty() && !isGbRom(gbaPath))
+        RetroAchievements::startGame(gbaPath, true);
+    else
+        RetroAchievements::closeGame();
+}
+
+void ConsoleUI::drawAchievements() {
+    // Draw what achievements have to say in a pill at the top, one at a time, fading out over its last 300 ms
+    static std::string text;
+    static std::chrono::steady_clock::time_point end;
+    auto now = std::chrono::steady_clock::now();
+    if (now >= end) {
+        text.clear();
+        if (RetroAchievements::takeNotice(text)) {
+            text = fitString(text, 1100 * 48 / 32);
+            end = now + std::chrono::milliseconds(4000);
+        }
+    }
+    if (!text.empty()) {
+        float alpha = std::min(1.0f, std::chrono::duration<float>(end - now).count() / 0.3f);
+        float width = stringWidth(text) * SCALE(32) / 48.0f + SCALE(48);
+        drawPill((uiWidth - width) / 2, SCALE(32), width, SCALE(52), uint32_t(0xC0 * alpha) << 24);
+        drawString(text, (uiWidth - width) / 2 + SCALE(24), SCALE(41), SCALE(32),
+            (uint32_t(0xFF * alpha) << 24) | 0xFFFFFF);
+    }
+
+    // Draw leaderboard times and scores, measured progress and challenges in the bottom right corner
+    float y = 580;
+    for (const std::string &indicator : RetroAchievements::indicators()) {
+        std::string line = fitString(indicator, 600 * 48 / 26);
+        float width = stringWidth(line) * SCALE(26) / 48.0f + SCALE(36);
+        drawPill(uiWidth - width - SCALE(24), SCALE(y), width, SCALE(42), 0xC0000000);
+        drawString(line, uiWidth - width - SCALE(6), SCALE(y + 7), SCALE(26), 0xFFFFFFFF);
+        if ((y -= 48) < 100) break;
+    }
+}
+
+bool ConsoleUI::achievementsLogin() {
+    // Ask for a user name and password, and wait for the server's answer; the password is only kept until then
+    std::u16string name = utf8To16(RetroAchievements::user), password;
+    if (!editText(name, 32, cafeLanguage()) || name.empty()) return false;
+    if (!editText(password, 128, cafeLanguage(), false, true) || password.empty()) return false;
+    std::string secret = utf16To8(password);
+    RetroAchievements::login(utf16To8(name), secret);
+    std::fill(secret.begin(), secret.end(), 0);
+    std::fill(password.begin(), password.end(), 0);
+
+    std::string error;
+    RetroAchievements::LoginState state;
+    while ((state = RetroAchievements::loginState(error)) == RetroAchievements::LOGIN_BUSY) {
+        const std::string text = "Logging in...";
+        startFrame(palette[0]);
+        drawString(text, SCALE(640) - stringWidth(text) * SCALE(42) / 96, SCALE(340), SCALE(42), palette[1]);
+        drawString("\x81 Cancel", SCALE(1218), SCALE(667), SCALE(34), palette[1], true);
+        endFrame();
+        if (getInputPress() & defaultKeys[INPUT_B]) {
+            RetroAchievements::logout();
+            return false;
+        }
+    }
+    if (state == RetroAchievements::LOGIN_DONE) return true;
+    message("RetroAchievements", wrapText("Logging in failed: " + (error.empty() ? "Unknown error" : error)));
+    return false;
+}
+
+void ConsoleUI::achievementsMenu() {
+    // Turn RetroAchievements on or off and log in or out, applying it to a running game
+    int index = 0;
+    while (true) {
+        bool on = RetroAchievements::enabled, known = !RetroAchievements::token.empty();
+        std::vector<MenuItem> items = { MenuItem("RetroAchievements", on ? "On" : "Off") };
+        if (on) items.push_back(known ? MenuItem("Log Out", menuText(utf8To16(RetroAchievements::user))) :
+            MenuItem("Log In"));
+        index = std::min<int>(index, items.size() - 1);
+        uint32_t pressed = menu("RetroAchievements", items, index);
+        if (pressed & defaultKeys[INPUT_B]) return;
+        if (!(pressed & defaultKeys[INPUT_A])) continue;
+
+        if (index == 0) {
+            RetroAchievements::enabled = !on;
+            if (on) RetroAchievements::stop();
+        }
+        else if (known) {
+            if (!message("Log Out", "Do you want to log out of RetroAchievements?", 1)) continue;
+            RetroAchievements::logout();
+        }
+        else if (!achievementsLogin()) {
+            continue;
+        }
+        Settings::save();
+        if (core) startAchievements();
+    }
+}
+
+void ConsoleUI::achievementList() {
+    // List the running game's achievements, showing the whole description of a chosen one
+    std::string title;
+    std::vector<AchievementInfo> achievements;
+    if (!RetroAchievements::list(title, achievements)) {
+        message("Achievements", title);
+        return;
+    }
+    std::vector<MenuItem> items;
+    for (const AchievementInfo &info : achievements) {
+        std::string state = info.unlocked ? "Unlocked" : !info.supported ? "Not Supported" :
+            !info.progress.empty() ? info.progress : std::to_string(info.points) + (info.points == 1 ? " Point" : " Points");
+        items.push_back(MenuItem(fitString(info.title, 800 * 48 / 38), state));
+        items.back().tags.push_back(fitString(info.description, 800 * 48 / 20));
+    }
+    int index = 0;
+    while (true) {
+        uint32_t pressed = menu(title, items, index, "", "", "Details");
+        if (pressed & defaultKeys[INPUT_B]) return;
+        if (!(pressed & defaultKeys[INPUT_A]) || items.empty()) continue;
+        const AchievementInfo &info = achievements[index];
+        message(fitString(info.title, 1100 * 48 / 42), wrapText(info.description) + "\n\n" +
+            std::to_string(info.points) + (info.points == 1 ? " point" : " points") +
+            (info.unlocked ? ", unlocked" : "") + (info.progress.empty() ? "" : "\nProgress: " + info.progress));
+    }
+}
+
 void ConsoleUI::showBusy(const std::string &text) {
     // Show centered text in place of a menu, which stays on screen while a state is saved or loaded
     startFrame(palette[0]);
@@ -3078,8 +3221,10 @@ void ConsoleUI::showBusy(const std::string &text) {
 
 void ConsoleUI::loadState(const std::string &path) {
     // Load a listed state, or the quick one without a path, while the core is stopped
-    if (core->saveStates.loadState(path))
+    if (core->saveStates.loadState(path)) {
+        RetroAchievements::loadProgress(core->saveStates.achievements);
         showNotice("State loaded", 2000);
+    }
 #ifdef STATE_DEBUG
     debugWrite(core->debugSnapshot("right after loading a state"));
     debugAfterLoad.store(600);
@@ -3206,6 +3351,7 @@ bool ConsoleUI::saveQuick() {
     debugWrite(core->debugSnapshot("before saving a state"));
 #endif
     StateImage image = captureScreens();
+    core->saveStates.achievements = RetroAchievements::saveProgress();
     if (!core->saveStates.saveState("", &image)) return false;
     showNotice("State saved", 2000);
     return true;
@@ -3224,6 +3370,7 @@ bool ConsoleUI::saveListed(const std::string &replaced) {
 #ifdef STATE_DEBUG
     debugWrite(core->debugSnapshot("before saving a state"));
 #endif
+    core->saveStates.achievements = RetroAchievements::saveProgress();
     if (core->saveStates.saveListed(captureScreens(), replaced)) {
         showNotice("State saved", 2000);
         return true;
@@ -3563,6 +3710,7 @@ void ConsoleUI::pauseMenu() {
         add("Quick Load", 4);
         add("Save States", 5);
         add("Cheats", 6);
+        add("Achievements", 9);
     }
 #if defined(PROFILE_EMU) || defined(PROFILE_SAMPLER)
     add("3D Benchmark", 7);
@@ -3639,6 +3787,10 @@ void ConsoleUI::pauseMenu() {
             case 6: // Cheats
                 // Open the list of cheats, which take effect once the game goes on
                 cheatMenu();
+                break;
+
+            case 9: // Achievements
+                achievementList();
                 break;
 
 #if defined(PROFILE_EMU) || defined(PROFILE_SAMPLER)
@@ -4255,6 +4407,7 @@ bool ConsoleUI::createCore() {
         }
         core->gpu.acceptsTiled3D = tiledReady;
         blankScreens = true;
+        startAchievements();
 
         // Let the user know if the ROM is read from the SD card instead of RAM, which can stutter
         if (Cartridge::ramFallback.load())
@@ -4306,6 +4459,7 @@ bool ConsoleUI::createCore() {
 
         // Throw out the incomplete core, going back to everyone's settings
         core = nullptr;
+        RetroAchievements::closeGame();
         Settings::endGame();
         return false;
     }
@@ -4366,6 +4520,7 @@ void ConsoleUI::closeCore() {
     // Stop and delete the core before the app exits, so its threads end, its save data is written and its files and
     // sockets are closed; the system can wait forever on what's left running otherwise
     stopCore();
+    RetroAchievements::closeGame();
     delete core;
     core = nullptr;
     Settings::endGame();
@@ -4376,6 +4531,7 @@ void ConsoleUI::stopNetwork() {
     // on cores 0 and 1 are suspended in the background
     if (core) core->wifi.stopNetwork();
     stopSync();
+    RetroAchievements::stop(true);
 }
 
 void ConsoleUI::stopCore() {
@@ -4432,6 +4588,7 @@ void ConsoleUI::runCore() {
     while (running) {
         core->runCore();
         if (core->frameEnded.exchange(false)) {
+            RetroAchievements::frame(core);
             // A pause can happen mid-scanline. Finish the frame at the old scale, then
             // switch to the new layout while the UI and both 2D engines are idle.
             if (resize && core->gpu.readVCount() == 192) {

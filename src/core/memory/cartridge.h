@@ -72,6 +72,7 @@ public:
     std::string getRomPath() { return romPath; }
     std::string getSavePath() { return savePath; }
     int getSaveSize() { return saveSize; }
+    const uint8_t *getSave() { return save; }
 
 protected:
     Core *core;

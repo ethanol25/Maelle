@@ -200,7 +200,8 @@ public:
     static size_t getMicSamples(int16_t *out, size_t max);
     static void closeMic();
     static std::u16string getMiiName(); // Empty if it can't be read
-    static bool editText(std::u16string &text, int maxLength, int language, bool numpad = false); // False if canceled
+    static bool editText(std::u16string &text, int maxLength, int language, bool numpad = false,
+        bool password = false); // False if canceled
 
     static void updateLights();
     static void drawRectangle(float x, float y, float w, float h, uint32_t color = 0xFFFFFFFF);
@@ -302,6 +303,11 @@ private:
     static void memoryMenu();
     static size_t screenTargetBytes();
     static void syncMenu();
+    static void achievementsMenu();
+    static bool achievementsLogin();
+    static void achievementList();
+    static void startAchievements();
+    static void drawAchievements();
     static void manualMenu();
     static void manualPage(const std::string &target);
     static void manualLayout(const ManualPage &page, ManualLayout &out);

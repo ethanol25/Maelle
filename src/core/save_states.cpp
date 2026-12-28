@@ -36,6 +36,8 @@ const uint32_t SaveStates::stateVersion = 27;
 // if the version is at least the new one, setting them as after power-up otherwise
 const uint32_t SaveStates::oldestVersion = 23;
 
+std::vector<uint8_t> SaveStates::achievements;
+
 void SaveStates::setPath(std::string path, bool gba) {
     // Set the NDS or GBA state path
     (gba ? gbaPath : ndsPath) = path;
@@ -151,6 +153,14 @@ bool SaveStates::saveState(const std::string &path, const StateImage *image) {
     core->slot2.saveState(file);
     core->gbaSerial.saveState(file);
 
+    // Write the achievement progress if there is any, with a tag and its size, after everything older versions read
+    if (!achievements.empty()) {
+        uint32_t size = achievements.size();
+        fwrite("RACH", sizeof(uint8_t), 4, file);
+        fwrite(&size, sizeof(uint32_t), 1, file);
+        fwrite(achievements.data(), sizeof(uint8_t), size, file);
+    }
+
     // Write the picture if given, with its size and a tag at the very end, which loading never gets to
     if (image) {
         uint8_t footer[] = { uint8_t(image->width >> 8), uint8_t(image->width), uint8_t(image->height >> 8),
@@ -217,6 +227,16 @@ bool SaveStates::loadState(const std::string &path) {
     core->wifi.loadState(file, version);
     core->slot2.loadState(file, version);
     core->gbaSerial.loadState(file, version);
+
+    // Read the achievement progress if the state has any; otherwise its picture or its end comes here
+    achievements.clear();
+    uint8_t tag[4];
+    uint32_t size;
+    if (fread(tag, sizeof(uint8_t), 4, file) == 4 && !memcmp(tag, "RACH", 4) &&
+            fread(&size, sizeof(uint32_t), 1, file) == 1 && size <= 0x400000) {
+        achievements.resize(size);
+        if (fread(achievements.data(), sizeof(uint8_t), size, file) != size) achievements.clear();
+    }
     fclose(file);
 
     // Pick which CPUs run again now that their halt states are loaded; the core picked it before loading them, from

@@ -69,6 +69,7 @@
 
 #include "console_ui.h"
 #include "gpu3d_wiiu.h"
+#include "retro_achievements.h"
 #include "../core/settings.h"
 #include "../core/worker_thread.h"
 #include "../core/heartbeat.h"
@@ -2657,7 +2658,7 @@ static void drawKeyboard(bool tv) {
     else nn::swkbd::DrawDRC();
 }
 
-bool ConsoleUI::editText(std::u16string &text, int maxLength, int language, bool numpad) {
+bool ConsoleUI::editText(std::u16string &text, int maxLength, int language, bool numpad, bool password) {
     // Choose the keyboard's region from the console's, so it has the layouts the user is used to
     nn::swkbd::RegionType region = nn::swkbd::RegionType::Europe;
     int32_t mcp = MCP_Open();
@@ -2706,6 +2707,7 @@ bool ConsoleUI::editText(std::u16string &text, int maxLength, int language, bool
         }
         appear.inputFormArg.initialText = text.c_str();
         appear.inputFormArg.maxTextLength = maxLength;
+        if (password) appear.inputFormArg.passwordMode = nn::swkbd::PasswordMode::Fade;
         appear.inputFormArg.higlightInitialText = true;
         nn::swkbd::AppearInputForm(appear);
 
@@ -3234,6 +3236,7 @@ int runUi(int, void *) {
     ConsoleUI::closeMic();
     closeCamera();
     ConsoleUI::closeCore();
+    RetroAchievements::stop();
 
     // Close the audio, end the threads that report display refreshes and watch for hangs, and close the controllers
     SDL_CloseAudioDevice(id);

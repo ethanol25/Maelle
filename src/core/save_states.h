@@ -48,6 +48,9 @@ struct StateInfo {
 
 class SaveStates {
 public:
+    // The UI's achievement progress, which it sets before saving and gets back from loading; empty if there's none
+    static std::vector<uint8_t> achievements;
+
     SaveStates(Core *core): core(core) {}
     void setPath(std::string path, bool gba);
     void setFd(int fd, bool gba);
